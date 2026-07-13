@@ -1,0 +1,72 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: student_dropout_postgres
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin123
+      POSTGRES_DB: student_dropout
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d student_dropout"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.9.2
+    container_name: student_dropout_mlflow
+    ports:
+      - "5000:5000"
+    environment:
+      - BACKEND_STORE=postgresql://admin:admin123@postgres:5432/student_dropout
+      - DEFAULT_ARTIFACT_ROOT=s3://mlflow
+    command: >
+      mlflow server
+      --backend-store-uri postgresql://admin:admin123@postgres:5432/student_dropout
+      --default-artifact-root ./mlruns
+      --host 0.0.0.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./mlruns:/mlruns
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: student_dropout_api
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://admin:admin123@postgres:5432/student_dropout
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    depends_on:
+      - postgres
+      - mlflow
+    volumes:
+      - ./models:/app/models
+      - ./src:/app/src
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+    container_name: student_dropout_app
+    ports:
+      - "8501:8501"
+    environment:
+      - API_URL=http://api:8000
+    depends_on:
+      - api
+    volumes:
+      - ./app:/app/app
+
+volumes:
+  postgres_data:
